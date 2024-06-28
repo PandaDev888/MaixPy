@@ -1,13 +1,15 @@
 from maix import network, err
 
-w = network.wifi.Wifi()
-print("ip:", w.get_ip())
+def connect_wifi(ssid, password):
+    w = network.wifi.Wifi()
+    e = w.connect(ssid, password, wait=True, timeout=60)
+    err.check_raise(e, "connect wifi failed")
+    print("Connect success, got ip:", w.get_ip())
+
 
 SSID = "Sipeed_Guest"
 PASSWORD = "qwert123"
-print("connect to", SSID)
 
-e = w.connect(SSID, PASSWORD, wait=True, timeout=60)
-err.check_raise(e, "connect wifi failed")
-print("ip:", w.get_ip())
+print("connect to", SSID)
+connect_wifi(SSID, PASSWORD)
 
