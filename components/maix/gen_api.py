@@ -145,7 +145,7 @@ if __name__ == "__main__":
     headers = sort_headers(headers)
 
     for header in headers:
-        api_tree, updated, keys = parse_api_from_header(header, api_tree, for_sdk = "maixpy")
+        api_tree, updated, keys = parse_api_from_header(header, api_tree, sdks = ["maixpy"])
         if not updated:
             rm.append(header)
         for h, ks in all_keys.items():
