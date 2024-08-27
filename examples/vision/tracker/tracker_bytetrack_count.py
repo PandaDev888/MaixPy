@@ -1,4 +1,4 @@
-from maix import nn, display, camera, app, time, image, tracker
+from maix import nn, display, camera, app, time, image, tracker, touchscreen
 
 colors = [
     [255, 0, 0],       # 红色
@@ -52,7 +52,7 @@ colors = [
 def draw_yolo_results(img, objs, valid_class_id):
     msg_h = image.string_size("1!aA,</?").height()
     for obj in objs:
-        if obj.class_id not in valid_class_id:
+        if len(valid_class_id) > 0 and obj.class_id not in valid_class_id:
             continue
         img.draw_rect(obj.x, obj.y, obj.w, obj.h, color = image.COLOR_GRAY)
         msg = f'{detector.labels[obj.class_id]}: {obj.score:.2f}'
@@ -61,7 +61,7 @@ def draw_yolo_results(img, objs, valid_class_id):
 def yolo_objs_to_tracker_objs(objs, valid_class_id):
     new = []
     for obj in objs:
-        if obj.class_id not in valid_class_id:
+        if len(valid_class_id) > 0 and obj.class_id not in valid_class_id:
             continue
         new.append(tracker.Object(obj.x, obj.y, obj.w, obj.h, obj.class_id, obj.score))
     return new
@@ -79,7 +79,7 @@ def show_tracks(img : image.Image, tracks):
         img.draw_string(obj.x, obj.y, f"{track.id} {track.score:.1f}", color, scale=1.3)
         for obj in track.history:
             img.draw_circle(obj.x + obj.w // 2, obj.y + obj.h // 2, 1, color, -1)
-    img.draw_string(2, 2, f'valid: {valid}, total: {len(tracks)}', image.COLOR_RED)
+    img.draw_string(2, 40, f'valid: {valid}, total: {len(tracks)}', image.COLOR_RED, scale=1.3)
 
 def obj_in_roi(obj, roi):
     x = obj.x + obj.w // 2
@@ -110,43 +110,70 @@ def count_tracks(img, count_roi, tracks, count, down_track_ids):
                     count += 1
                     down_track_ids.append(track.id)
                     break
-    msg_h = image.string_size("1!aA,</?").height()
-    img.draw_string(0, img.height() - msg_h, f"up down: {count}")
+    msg_h = image.string_size("1!aA,</?", scale=1.3).height()
+    img.draw_string(0, img.height() - msg_h, f"up down: {count}", scale=1.3)
     if len(down_track_ids) > 500: # remove some history we not use
         down_track_ids = down_track_ids[300:]
     return count, down_track_ids
 
+def is_in_button(x, y, btn_pos):
+    return x > btn_pos[0] and x < btn_pos[0] + btn_pos[2] and y > btn_pos[1] and y < btn_pos[1] + btn_pos[3]
 
-# configs
-conf_threshold = 0.3       # detect threshold
-iou_threshold = 0.45       # detect iou threshold
-max_lost_buff_time = 120   # the frames for keep lost tracks.
-track_thresh = 0.4         # tracking confidence threshold.
-high_thresh = 0.6          # threshold to add to new track.
-match_thresh = 0.8         # matching threshold for tracking, e.g. one object in two frame iou < match_thresh we think they are the same obj.
-max_history_num = 5       # max tack's position history length.
-show_detect = False        # show detect
-valid_class_id = [0]       # we used classes index in detect model。
 
-# Any object detector
-detector = nn.YOLOv8(model="/root/models/yolov8n.mud", dual_buff = True)
-# detector = nn.YOLOv5(model="/root/models/yolov5s.mud", dual_buff = True)
+def main(disp):
+    # configs
+    conf_threshold = 0.3       # detect threshold
+    iou_threshold = 0.45       # detect iou threshold
+    max_lost_buff_time = 120   # the frames for keep lost tracks.
+    track_thresh = 0.4         # tracking confidence threshold.
+    high_thresh = 0.6          # threshold to add to new track.
+    match_thresh = 0.8         # matching threshold for tracking, e.g. one object in two frame iou < match_thresh we think they are the same obj.
+    max_history_num = 5       # max tack's position history length.
+    show_detect = False        # show detect
+    valid_class_id = [0]       # we used classes index in detect model, empty means all class.
+
+    # Any object detector
+    detector = nn.YOLOv8(model="/root/models/yolov8n.mud", dual_buff = True)
+    # detector = nn.YOLOv5(model="/root/models/yolov5s.mud", dual_buff = True)
+    cam = camera.Camera(detector.input_width(), detector.input_height(), detector.input_format())
+    tracker0 = tracker.ByteTracker(max_lost_buff_time, track_thresh, high_thresh, match_thresh, max_history_num)
+
+    # back button
+    img_back = image.load("/maixapp/share/icon/ret.png")
+    back_rect = [0, 0, 32, 32]
+    ts = touchscreen.TouchScreen()
+    back_rect_disp = image.resize_map_pos(cam.width(), cam.height(), disp.width(), disp.height(), image.Fit.FIT_CONTAIN, back_rect[0], back_rect[1], back_rect[2], back_rect[3])
+
+    # counter
+    count_roi = [0, cam.height() - cam.height() // 2, cam.width(), cam.height() // 9]
+    up_down_count = 0
+    down_track_ids = []
+
+    while not app.need_exit():
+        img = cam.read()
+        objs = detector.detect(img, conf_th = conf_threshold, iou_th = iou_threshold)
+        if show_detect:
+            draw_yolo_results(img, objs, valid_class_id)
+        objs = yolo_objs_to_tracker_objs(objs, valid_class_id)
+        tracks = tracker0.update(objs)
+        show_tracks(img, tracks)
+        up_down_count, down_track_ids = count_tracks(img, count_roi, tracks, up_down_count, down_track_ids)
+        img.draw_image(0, 0, img_back)
+        disp.show(img)
+
+        x, y, preesed = ts.read()
+        if is_in_button(x, y, back_rect_disp):
+            app.set_exit_flag(True)
+
 
 disp = display.Display()
-cam = camera.Camera(detector.input_width(), detector.input_height(), detector.input_format())
-tracker0 = tracker.ByteTracker(max_lost_buff_time, track_thresh, high_thresh, match_thresh, max_history_num)
-
-count_roi = [0, cam.height() - cam.height() // 2, cam.width(), cam.height() // 9]
-up_down_count = 0
-down_track_ids = []
-
-while not app.need_exit():
-    img = cam.read()
-    objs = detector.detect(img, conf_th = conf_threshold, iou_th = iou_threshold)
-    if show_detect:
-        draw_yolo_results(img, objs, valid_class_id)
-    objs = yolo_objs_to_tracker_objs(objs, valid_class_id)
-    tracks = tracker0.update(objs)
-    show_tracks(img, tracks)
-    up_down_count, down_track_ids = count_tracks(img, count_roi, tracks, up_down_count, down_track_ids)
+try:
+    main(disp)
+except Exception:
+    import traceback
+    msg = traceback.format_exc()
+    img = image.Image(disp.width(), disp.height())
+    img.draw_string(0, 0, msg, image.COLOR_WHITE)
     disp.show(img)
+    while not app.need_exit():
+        time.sleep_ms(100)
